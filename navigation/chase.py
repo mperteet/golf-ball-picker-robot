@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Drive the VEX prototype to golf balls using the camera.
+"""Drive the robot to golf balls using the camera.
 
 Each frame: read the camera -> detect balls (either backend) -> ChaseController
-picks the nearest ball and decides wheel speeds -> TankDrive sends them to the
-V5 Brain. The robot searches, turns to face a ball, drives up to it and stops;
+picks the nearest ball and decides wheel speeds -> the drive sends them to the
+motors (MDD10A boards on the Pi's GPIO by default, or VEX motors via the Brain
+with --driver vex). The robot searches, turns to face a ball, drives up to it and stops;
 once the ball is removed it looks for the next one.
 
 Run from ball-detection-algo/ so relative paths (params.json, yolo11n.pt, the
 Hailo model dir) resolve exactly as they do for run_webcam.py:
 
     cd ball-detection-algo
-    python ../navigation/chase.py --camera 1 --dry-run                 # laptop, no Brain
+    python ../navigation/chase.py --camera 1 --dry-run                 # laptop, no motors
     python ../navigation/chase.py --camera csi --params params.json    # robot, classical
     python ../navigation/chase.py --camera csi --backend yolo --model yolo11n_hailo_model --no-display
-    python ../navigation/chase.py --camera csi --max-pct 20 --left 1,2 --right -3,-4
+    python ../navigation/chase.py --camera csi --max-pct 20 --invert-right
+    python ../navigation/chase.py --camera csi --driver vex --left 1,2 --right -3,-4
 
 Every ChaseConfig field is a flag (--kp-turn, --arrive-frac, ...); see --help.
-Press 'q' in the window or Ctrl-C to stop. Motors stop on any exit.
+Press 'q' in the window, Ctrl-C or `kill` to stop. Motors stop on any exit.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from backends import add_detector_args, detector_from_args  # noqa: E402
 from camera import add_camera_args, open_camera  # noqa: E402
 from controller import ChaseConfig, ChaseController, DriveCommand  # noqa: E402
 from detector import draw_detections  # noqa: E402
-from drive import add_drive_args, open_drive  # noqa: E402
+from drive import add_drive_args, exit_on_sigterm, open_drive  # noqa: E402
 
 
 def add_config_args(parser: argparse.ArgumentParser) -> None:
@@ -82,6 +84,7 @@ def main() -> None:
     add_detector_args(parser)
     add_config_args(parser)
     args = parser.parse_args()
+    exit_on_sigterm()
 
     cfg = config_from_args(args)
     detect = detector_from_args(args)

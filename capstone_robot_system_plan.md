@@ -112,8 +112,11 @@ robot's real height once that is fixed.
 9. **Unload / Stack:** Collected balls are transferred to the base station and organized by the golf-ball stacker.
 10. **Repeat:** Robot resumes charging/idle operation until the next scheduled collection cycle.
 
-**Prototype status (scan → navigate):** until the final motors arrive, the loop runs on a
-VEX V5 prototype (4-motor tank drive, no intake) driven from the Pi over USB serial. It
+**Prototype status (scan → navigate):** the loop runs on a hybrid prototype (4-motor tank
+drive, no intake). The four drive motors are on two Cytron MDD10A dual-channel drivers, one
+per side with both channels tied together, driven directly by the Pi 5 (hardware PWM on
+GPIO12/18, DIR on GPIO16/23). A VEX V5 Brain, driven from the Pi over USB serial, still runs
+the remaining motors. It
 uses reactive visual servoing: aim at the ball lowest in the camera frame (closest, for a
 fixed, downward-tilted camera), turn to face it, then drive at it and stop at the bottom of
 the frame. There is no map or localization yet, so return-to-base is not covered. See
@@ -129,7 +132,7 @@ the frame. There is no map or localization yet, so return-to-base is not covered
 | MicroSD / storage | 1 | $10–$20 |
 | Power regulation | Logic rail + appropriate converters | $15–$30 |
 | DC geared drive motors | 4 planned | $40–$100 |
-| Motor drivers | At least 4 channels/drivers | $30–$80 |
+| Motor drivers | Prototype: 2× Cytron MDD10A (dual 10 A, one per side, channels tied); final selection still open | $30–$80 |
 | Wheels | 4 | $30–$50 |
 | Rechargeable battery | Robot battery pack | $50–$100 |
 | Battery management / protection | Sized to battery | $20–$40 |
