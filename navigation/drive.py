@@ -131,14 +131,14 @@ def add_drive_args(parser: argparse.ArgumentParser) -> None:
                        help="print wheel commands instead of driving any motors")
 
     mdd = parser.add_argument_group("MDD10A drive (--driver mdd10a)")
-    mdd.add_argument("--left-pwm", type=pwm_gpio, default=12, metavar="GPIO",
-                     help="left side PWM, a hardware-PWM GPIO (default: 12, pin 32)")
-    mdd.add_argument("--left-dir", type=dir_gpio, default=16, metavar="GPIO",
-                     help="left side DIR (default: 16, pin 36)")
-    mdd.add_argument("--right-pwm", type=pwm_gpio, default=18, metavar="GPIO",
-                     help="right side PWM, a hardware-PWM GPIO (default: 18, pin 12)")
-    mdd.add_argument("--right-dir", type=dir_gpio, default=23, metavar="GPIO",
-                     help="right side DIR (default: 23, pin 16)")
+    mdd.add_argument("--left-pwm", type=pwm_gpio, default=18, metavar="GPIO",
+                     help="left side PWM, a hardware-PWM GPIO (default: 18, pin 12)")
+    mdd.add_argument("--left-dir", type=dir_gpio, default=23, metavar="GPIO",
+                     help="left side DIR (default: 23, pin 16)")
+    mdd.add_argument("--right-pwm", type=pwm_gpio, default=12, metavar="GPIO",
+                     help="right side PWM, a hardware-PWM GPIO (default: 12, pin 32)")
+    mdd.add_argument("--right-dir", type=dir_gpio, default=16, metavar="GPIO",
+                     help="right side DIR (default: 16, pin 36)")
     mdd.add_argument("--invert-left", action="store_true", help="reverse the left side")
     mdd.add_argument("--invert-right", action="store_true", help="reverse the right side")
     mdd.add_argument("--pwm-hz", type=float, default=20_000,

@@ -191,7 +191,7 @@ def parse_drive_args(argv):
 def test_defaults_are_the_wired_pins():
     args = parse_drive_args([])
     assert args.driver == "mdd10a"
-    assert (args.left_pwm, args.left_dir, args.right_pwm, args.right_dir) == (12, 16, 18, 23)
+    assert (args.left_pwm, args.left_dir, args.right_pwm, args.right_dir) == (18, 23, 12, 16)
 
 
 def test_dry_run_wins_over_driver():

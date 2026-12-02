@@ -17,8 +17,8 @@ Each MDD10A drives one side. Its two channels are jumpered together (PWM1 to PWM
 
 | Side | PWM (hardware) | GND | DIR |
 |---|---|---|---|
-| Left | GPIO12, pin 32 (PWM0 ch 0) | pin 34 | GPIO16, pin 36 |
-| Right | GPIO18, pin 12 (PWM0 ch 2) | pin 14 | GPIO23, pin 16 |
+| Left | GPIO18, pin 12 (PWM0 ch 2) | pin 14 | GPIO23, pin 16 |
+| Right | GPIO12, pin 32 (PWM0 ch 0) | pin 34 | GPIO16, pin 36 |
 
 The drive is sign-magnitude: DIR picks the direction and PWM duty sets the speed, at 20 kHz by default. Duty 0 brakes. When the direction changes, the driver drops the duty to 0 before flipping DIR. The motor power rail stays separate from the Pi's, but **the MDD10A GND pins must connect to Pi GND**. Put a 10 kΩ pull-down from each PWM line to GND so the motors stay off while the Pi boots.
 
