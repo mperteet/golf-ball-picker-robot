@@ -4,8 +4,8 @@ Each MDD10A drives one side of the robot. Its two channels are jumpered together
 (PWM1+PWM2, DIR1+DIR2), so a side is one PWM line plus one DIR line:
 
     side   PWM (hardware)          GND     DIR
-    left   GPIO12, pin 32 (ch 0)   pin 34  GPIO16, pin 36
-    right  GPIO18, pin 12 (ch 2)   pin 14  GPIO23, pin 16
+    left   GPIO18, pin 12 (ch 2)   pin 14  GPIO23, pin 16
+    right  GPIO12, pin 32 (ch 0)   pin 34  GPIO16, pin 36
 
 Sign-magnitude drive: DIR picks the direction, PWM duty is the speed (0 = brake).
 PWM is the Pi 5's hardware PWM through /sys/class/pwm (needs the config.txt
