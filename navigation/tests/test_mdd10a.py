@@ -4,7 +4,7 @@ import pytest
 
 from drive import DryRunDrive, add_drive_args, open_drive
 from mdd10a import (MDD10ADrive, MDD10AError, SideChannel, SysfsPwm, check_pins,
-                    dir_gpio, pwm_gpio)
+                    dir_gpio, min_duty_pct, pwm_gpio)
 
 
 class Log(list):
@@ -40,8 +40,8 @@ class FakeDir:
         self.closed = True
 
 
-def make_side(log, name, invert=False):
-    return SideChannel(FakePwm(log, name), FakeDir(log, name), invert)
+def make_side(log, name, invert=False, min_duty=0.0):
+    return SideChannel(FakePwm(log, name), FakeDir(log, name), invert, min_duty)
 
 
 def make_drive(clock=lambda: 0.0, watchdog_s=1.0):
@@ -190,10 +190,39 @@ def parse_drive_args(argv):
 
 def test_defaults_are_the_wired_pins():
     args = parse_drive_args([])
-    assert args.driver == "mdd10a"
+    assert args.min_duty == 0.0
     assert (args.left_pwm, args.left_dir, args.right_pwm, args.right_dir) == (18, 23, 12, 16)
 
 
-def test_dry_run_wins_over_driver():
-    for argv in (["--dry-run"], ["--dry-run", "--driver", "vex"]):
-        assert isinstance(open_drive(parse_drive_args(argv)), DryRunDrive)
+def test_dry_run_opens_no_hardware():
+    assert isinstance(open_drive(parse_drive_args(["--dry-run"])), DryRunDrive)
+
+
+def test_vex_drive_flags_are_gone():
+    for argv in (["--driver", "vex"], ["--left", "1,2"], ["--port", "/dev/ttyACM1"]):
+        with pytest.raises(SystemExit):
+            parse_drive_args(argv)
+
+
+def test_min_duty_maps_nonzero_commands_above_the_floor():
+    side = make_side(Log(), "L", min_duty=0.2)
+    side.set(0)
+    assert side.pwm.frac == 0.0
+    side.set(1)
+    assert side.pwm.frac == pytest.approx(0.208)
+    side.set(100)
+    assert side.pwm.frac == pytest.approx(1.0)
+    side.set(-50)
+    assert (side.dir_pin.value, side.pwm.frac) == (True, pytest.approx(0.6))
+    side.set(0)
+    assert side.pwm.frac == 0.0
+    with pytest.raises(ValueError):
+        make_side(Log(), "L", min_duty=1.0)
+
+
+def test_min_duty_flag_validation():
+    assert min_duty_pct("0") == 0.0 and min_duty_pct("25") == 25.0
+    for bad in ("-1", "100", "x"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            min_duty_pct(bad)
+    assert parse_drive_args(["--min-duty", "15"]).min_duty == 15.0

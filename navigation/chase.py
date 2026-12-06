@@ -3,8 +3,7 @@
 
 Each frame: read the camera -> detect balls (either backend) -> ChaseController
 picks the nearest ball and decides wheel speeds -> the drive sends them to the
-motors (MDD10A boards on the Pi's GPIO by default, or VEX motors via the Brain
-with --driver vex). The robot searches, turns to face a ball, drives up to it and stops;
+two MDD10A boards on the Pi's GPIO (or just prints them with --dry-run). The robot searches, turns to face a ball, drives up to it and stops;
 once the ball is removed it looks for the next one.
 
 Run from ball-detection-algo/ so relative paths (params.json, yolo11n.pt, the
@@ -14,8 +13,7 @@ Hailo model dir) resolve exactly as they do for run_webcam.py:
     python ../navigation/chase.py --camera 1 --dry-run                 # laptop, no motors
     python ../navigation/chase.py --camera csi --params params.json    # robot, classical
     python ../navigation/chase.py --camera csi --backend yolo --model yolo11n_hailo_model --no-display
-    python ../navigation/chase.py --camera csi --max-pct 20 --invert-right
-    python ../navigation/chase.py --camera csi --driver vex --left 1,2 --right -3,-4
+    python ../navigation/chase.py --camera csi --max-pct 20 --min-duty 15 --invert-right
 
 Every ChaseConfig field is a flag (--kp-turn, --arrive-frac, ...); see --help.
 Press 'q' in the window, Ctrl-C or `kill` to stop. Motors stop on any exit.
