@@ -1,99 +1,38 @@
 #!/usr/bin/env python3
 """Tank drive: (left %, right %) -> the drive motors, plus a CLI to check them.
 
-Three interchangeable drives with the same set()/stop()/close() interface,
+Two interchangeable drives with the same set()/stop()/close() interface,
 picked by open_drive() from the shared flags:
 
-  --driver mdd10a (default)  `MDD10ADrive` (mdd10a.py): two Cytron MDD10A boards,
-                             one per side, on the Pi's PWM + DIR GPIO pins.
-  --driver vex               `TankDrive`: VEX V5 motors over the Pi-to-Brain
-                             serial link, one SPIN per motor. Ports are given
-                             VEX-style: negative = mounted mirrored, reversed.
-  --dry-run                  `DryRunDrive`: only prints, so chase.py runs on a
-                             laptop with no hardware (and no pyserial/gpiozero).
+  (default)    `MDD10ADrive` (mdd10a.py): two Cytron MDD10A boards, one per
+               side, on the Pi's PWM + DIR GPIO pins.
+  --dry-run    `DryRunDrive`: only prints, so chase.py runs on a laptop with
+               no hardware (and no gpiozero).
 
 Before running anything autonomous, check directions with the wheels off the
 ground -- "forward" must roll every wheel forward, "turn" must spin right:
 
     python drive.py forward 30 --seconds 1
     python drive.py turn 30 --seconds 1
-    python drive.py forward 30 --invert-right           # MDD10A: flip one side
-    python drive.py forward 30 --driver vex --left 1,2 --right -3,-4
-    python drive.py stop        # MDD10A: stop motors left running by a `kill -9`
+    python drive.py forward 30 --invert-right   # flip one side
+    python drive.py forward 5 --min-duty 20     # open-loop floor: 5% -> 24% duty
+    python drive.py stop        # stop motors left running by a `kill -9`
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import signal
 import sys
 import time
 
-from mdd10a import dir_gpio, pwm_gpio
-
-_VEX_PI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rpi-vex-protocol", "pi")
-
-
-def parse_ports(text: str) -> list[int]:
-    """argparse `type=`: '1,2' or '-3,-4' -> [1, 2] / [-3, -4]. Sign = reversed."""
-    try:
-        ports = [int(p) for p in text.replace(" ", "").split(",") if p]
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"expected comma-separated ports like 1,2 or -3,-4, got {text!r}")
-    if not ports or any(not 1 <= abs(p) <= 21 for p in ports):
-        raise argparse.ArgumentTypeError(f"ports must be 1-21 (negative = reversed), got {text!r}")
-    return ports
-
-
-class TankDrive:
-    """Left/right wheel percentages -> SPIN commands on a VexBrain."""
-
-    def __init__(self, brain, left_ports: list[int], right_ports: list[int]) -> None:
-        overlap = {abs(p) for p in left_ports} & {abs(p) for p in right_ports}
-        if overlap:
-            raise ValueError(f"port(s) {sorted(overlap)} assigned to both sides")
-        self.brain = brain
-        self.left_ports = list(left_ports)
-        self.right_ports = list(right_ports)
-        self._last: tuple[float, float] | None = None
-
-    def set(self, left_pct: float, right_pct: float) -> None:
-        cmd = (round(left_pct, 1), round(right_pct, 1))
-        # Re-sending an unchanged speed is pointless: motors keep spinning, and
-        # VexBrain's heartbeat already feeds the Brain's 500 ms watchdog.
-        if cmd == self._last:
-            return
-        if cmd == (0.0, 0.0):
-            self.stop()
-            return
-        for ports, pct in ((self.left_ports, cmd[0]), (self.right_ports, cmd[1])):
-            for p in ports:
-                self.brain.spin(abs(p), pct if p > 0 else -pct)
-        self._last = cmd  # only after every motor accepted it
-
-    def stop(self) -> None:
-        self.brain.stop("ALL", "BRAKE")
-        self._last = (0.0, 0.0)
-
-    def close(self) -> None:
-        try:
-            self.stop()
-        finally:
-            self.brain.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
+from mdd10a import dir_gpio, min_duty_pct, pwm_gpio
 
 
 class DryRunDrive:
-    """Prints wheel commands instead of sending them. Same interface as TankDrive."""
+    """Prints wheel commands instead of sending them. Same interface as MDD10ADrive."""
 
-    def __init__(self, left_ports: list[int] | None = None, right_ports: list[int] | None = None) -> None:
-        self.left_ports, self.right_ports = left_ports, right_ports
+    def __init__(self) -> None:
         self._last: tuple[float, float] | None = None
 
     def set(self, left_pct: float, right_pct: float) -> None:
@@ -123,14 +62,9 @@ def exit_on_sigterm() -> None:
 
 def add_drive_args(parser: argparse.ArgumentParser) -> None:
     """Drive flags shared by drive.py and chase.py."""
-    group = parser.add_argument_group("drive")
-    group.add_argument("--driver", choices=("mdd10a", "vex"), default="mdd10a",
-                       help="mdd10a: MDD10A boards on Pi GPIO; vex: VEX motors via the Brain "
-                            "(default: mdd10a)")
-    group.add_argument("--dry-run", action="store_true",
-                       help="print wheel commands instead of driving any motors")
-
-    mdd = parser.add_argument_group("MDD10A drive (--driver mdd10a)")
+    mdd = parser.add_argument_group("drive (two MDD10A boards on Pi GPIO)")
+    mdd.add_argument("--dry-run", action="store_true",
+                     help="print wheel commands instead of driving any motors")
     mdd.add_argument("--left-pwm", type=pwm_gpio, default=18, metavar="GPIO",
                      help="left side PWM, a hardware-PWM GPIO (default: 18, pin 12)")
     mdd.add_argument("--left-dir", type=dir_gpio, default=23, metavar="GPIO",
@@ -141,6 +75,9 @@ def add_drive_args(parser: argparse.ArgumentParser) -> None:
                      help="right side DIR (default: 16, pin 36)")
     mdd.add_argument("--invert-left", action="store_true", help="reverse the left side")
     mdd.add_argument("--invert-right", action="store_true", help="reverse the right side")
+    mdd.add_argument("--min-duty", type=min_duty_pct, default=0.0, metavar="PCT",
+                     help="duty %% for the smallest nonzero command; 1..100%% maps onto "
+                          "min-duty..100%% so slow moves don't stall on friction (default: 0)")
     mdd.add_argument("--pwm-hz", type=float, default=20_000,
                      help="PWM frequency; the MDD10A takes up to 20 kHz (default: 20000)")
     mdd.add_argument("--pwm-chip", type=int, default=0,
@@ -149,41 +86,16 @@ def add_drive_args(parser: argparse.ArgumentParser) -> None:
                      help="stop the motors if no drive command arrives for this long; "
                           "0 disables (default: 1.0)")
 
-    vex = parser.add_argument_group("VEX drive (--driver vex)")
-    vex.add_argument("--left", type=parse_ports, default=[1, 2], metavar="PORTS",
-                     help="left drive motor ports, negative = reversed (default: 1,2)")
-    vex.add_argument("--right", type=parse_ports, default=[-3, -4], metavar="PORTS",
-                     help="right drive motor ports, negative = reversed (default: -3,-4)")
-    vex.add_argument("--port", default=None,
-                     help="Brain serial device (default: auto-detect the user port)")
-
 
 def open_drive(args: argparse.Namespace):
-    """Build the drive the flags ask for: DryRunDrive, MDD10ADrive or TankDrive."""
+    """Build the drive the flags ask for: DryRunDrive or MDD10ADrive."""
     if args.dry_run:
-        return DryRunDrive(args.left, args.right)
-    if args.driver == "mdd10a":
-        from mdd10a import MDD10AError, open_mdd10a
-        try:
-            return open_mdd10a(args)
-        except (MDD10AError, ValueError) as exc:
-            raise SystemExit(str(exc)) from None
-    # Lazy: only a real Brain needs pyserial, so --dry-run works on a bare laptop.
-    sys.path.insert(0, _VEX_PI_DIR)
+        return DryRunDrive()
+    from mdd10a import MDD10AError, open_mdd10a
     try:
-        from vex_motor import VexBrain, VexError
-    except ImportError as exc:
-        raise SystemExit(
-            f"{exc}\nTalking to the Brain needs pyserial "
-            "(`sudo apt install python3-serial` on the Pi, or `pip install pyserial`). "
-            "Use --dry-run to test without one."
-        ) from None
-    try:
-        brain = VexBrain(args.port)
-    except VexError as exc:
+        return open_mdd10a(args)
+    except (MDD10AError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
-    print(f"Connected to VEX Brain on {brain.port}")
-    return TankDrive(brain, args.left, args.right)
 
 
 def main() -> None:

@@ -2,13 +2,13 @@
 
 Closes the loop between the ball detector ([`../ball-detection-algo/`](../ball-detection-algo/)) and the drive motors. It finds a ball, turns to face it, drives up to it and stops. Once the ball is picked up, it looks for the next one. This is the scan → navigate step of the operating cycle, built for the prototype: a 4-motor tank drive with no intake and a forward-facing, down-tilted Pi Camera Module 3 Wide.
 
-The prototype is a hybrid. The four drive motors run on **two Cytron MDD10A boards driven straight from the Pi's GPIO** (the default). The VEX V5 Brain ([`../rpi-vex-protocol/`](../rpi-vex-protocol/)) still runs the other motors, and `--driver vex` drives with VEX motors the old way.
+The prototype is a hybrid. The four drive motors run on **two Cytron MDD10A boards driven straight from the Pi's GPIO**, and that is the only drive this loop supports. The VEX V5 Brain ([`../rpi-vex-protocol/`](../rpi-vex-protocol/)) still runs the other motors, but not the drive.
 
 | File | Role |
 |---|---|
 | `controller.py` | **Pure logic.** `ChaseController.update(detections, w, h, now)` returns left/right wheel %. It does no I/O and takes the time as an argument, so it is fully unit-tested. Every knob is in `ChaseConfig`. |
 | `mdd10a.py` | `MDD10ADrive` turns (left %, right %) into hardware PWM duty + DIR levels on the two MDD10A boards, with its own watchdog. |
-| `drive.py` | The shared drive flags and `open_drive()`, which picks `MDD10ADrive`, `TankDrive` (VEX `SPIN` commands) or `DryRunDrive` (prints instead). Also a CLI for checking motor directions. |
+| `drive.py` | The shared drive flags and `open_drive()`, which returns `MDD10ADrive`, or `DryRunDrive` (prints instead) with `--dry-run`. Also a CLI for checking motor directions. |
 | `chase.py` | The runnable loop: camera → detector (either backend) → controller → drive. |
 
 ## Drive hardware (MDD10A)
@@ -68,19 +68,17 @@ cd ball-detection-algo
 .venv/bin/python ../navigation/drive.py forward 30 --invert-right
 #    one wheel on a side backwards? swap that motor's leads at the MDD10A terminals
 #    (both channels share one DIR line, so software can't fix a single motor)
-#    VEX motors instead: --driver vex, fixed with the port flags (negative = reversed):
-.venv/bin/python ../navigation/drive.py forward 30 --driver vex --left 1,2 --right -3,-4
 
 # 3. On the floor, slow first
-.venv/bin/python ../navigation/chase.py --camera csi --params params.json --max-pct 20
+.venv/bin/python ../navigation/chase.py --camera csi --params params.json --max-pct 20 --min-duty 15
 .venv/bin/python ../navigation/chase.py --camera csi --backend yolo --model yolo11n_hailo_model --no-display
 ```
 
 Every `ChaseConfig` field is a flag (`--kp-turn`, `--arrive-frac`, ...; see `--help`). The overlay draws the `blind_frac` line in orange and the `arrive_frac` line in red. Tune those two lines to the real camera tilt: `arrive_frac` should be where a ball sits when it is right at the robot's front.
 
-**Retune the speeds after the switch to MDD10A.** A VEX `spin(pct)` was closed-loop velocity. An MDD10A duty is open-loop voltage, so the same percent gives a different speed, and low values may not overcome friction. Check `min_turn_pct`, `min_approach_pct`, `search_pct` and `kp_turn` on the floor.
+**Tune the speeds for the MDD10A.** A VEX `spin(pct)` was closed-loop velocity. An MDD10A duty is open-loop voltage, so the same percent gives a different speed, and low values may not overcome friction. `--min-duty PCT` sets the duty for the smallest nonzero command: commands from 1 to 100% map onto `PCT`..100% duty, and 0 still brakes. To find it, put the robot on the floor and step `drive.py forward N` and `drive.py turn N` up from low values until the robot just moves. Turning in place usually needs more. Set `--min-duty` a little below the lower of the two values, then retune `min_turn_pct`, `min_approach_pct`, `search_pct` and `kp_turn`. Pass the same `--min-duty` to `chase.py`.
 
-The MDD10A drive needs gpiozero (see setup above). `--driver vex` needs pyserial (`sudo apt install python3-serial`). `--dry-run` needs nothing beyond the detector's requirements.
+The MDD10A drive needs gpiozero (see setup above). `--dry-run` needs nothing beyond the detector's requirements.
 
 **Safety:** the motors stop on any normal exit (`q`, Ctrl-C, `kill`/SIGTERM, or a Python exception), on a dropped frame, and whenever one camera + detect cycle takes longer than `--stale-s` (0.5 s), because a frame that old is too stale to steer by.
 
@@ -89,7 +87,7 @@ The MDD10A drive has no Brain watchdog behind it, and **Linux hardware PWM keeps
 - runs a watchdog thread that stops motors which haven't had a command for `--watchdog-s` (1.0 s), which catches a hung loop;
 - stops on interpreter exit.
 
-A `kill -9`, or a hard crash of Python itself, still leaves the motors running at their last speed. Stop them with `.venv/bin/python ../navigation/drive.py stop`, or by cutting motor power. For `--driver vex`, the Brain's 500 ms watchdog still covers an unplugged or frozen Pi.
+A `kill -9`, or a hard crash of Python itself, still leaves the motors running at their last speed. Stop them with `.venv/bin/python ../navigation/drive.py stop`, or by cutting motor power. The Brain's 500 ms watchdog only covers the VEX motors, not the drive.
 
 ## Tests
 
@@ -97,4 +95,4 @@ A `kill -9`, or a hard crash of Python itself, still leaves the motors running a
 cd navigation && ../ball-detection-algo/.venv/bin/python -m pytest tests
 ```
 
-No camera, Brain, MDD10A, pyserial or gpiozero needed. The sysfs PWM code is tested against a fake `/sys/class/pwm` tree.
+No camera, MDD10A or gpiozero needed. The sysfs PWM code is tested against a fake `/sys/class/pwm` tree.

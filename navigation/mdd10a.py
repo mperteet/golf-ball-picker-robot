@@ -64,6 +64,17 @@ def dir_gpio(text: str) -> int:
     return gpio
 
 
+def min_duty_pct(text: str) -> float:
+    """argparse `type=`: the duty % for the smallest nonzero command, 0 <= x < 100."""
+    try:
+        pct = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a percent, got {text!r}")
+    if not 0 <= pct < 100:
+        raise argparse.ArgumentTypeError(f"--min-duty must be 0 to <100, got {pct:g}")
+    return pct
+
+
 def check_pins(left_pwm: int, left_dir: int, right_pwm: int, right_dir: int) -> None:
     pins = [left_pwm, left_dir, right_pwm, right_dir]
     if len(set(pins)) != len(pins):
@@ -127,10 +138,18 @@ class SysfsPwm:
 
 
 class SideChannel:
-    """One side of the robot: a PWM (`.duty(0..1)`) plus a DIR pin (`.value`)."""
+    """One side of the robot: a PWM (`.duty(0..1)`) plus a DIR pin (`.value`).
 
-    def __init__(self, pwm, dir_pin, invert: bool = False) -> None:
+    The drive is open-loop (duty = voltage), so low duties stall on friction.
+    `min_duty` (0..1) is the duty for the smallest nonzero command: |pct| 0..100
+    maps onto min_duty..1. Zero stays zero (brake).
+    """
+
+    def __init__(self, pwm, dir_pin, invert: bool = False, min_duty: float = 0.0) -> None:
+        if not 0 <= min_duty < 1:
+            raise ValueError(f"min_duty must be 0 to <1, got {min_duty}")
         self.pwm, self.dir_pin, self.invert = pwm, dir_pin, invert
+        self.min_duty = min_duty
         self._reverse: bool | None = None
 
     def set(self, pct: float) -> None:
@@ -143,7 +162,7 @@ class SideChannel:
             self.pwm.duty(0.0)  # never flip DIR with the motor still powered
             self.dir_pin.value = reverse
             self._reverse = reverse
-        self.pwm.duty(abs(pct) / 100.0)
+        self.pwm.duty(self.min_duty + (1.0 - self.min_duty) * abs(pct) / 100.0)
 
     def close(self) -> None:
         try:
@@ -154,7 +173,7 @@ class SideChannel:
 
 
 class MDD10ADrive:
-    """Left/right wheel percentages -> two MDD10A sides. Same interface as TankDrive."""
+    """Left/right wheel percentages -> two MDD10A sides, behind set()/stop()/close()."""
 
     def __init__(self, left: SideChannel, right: SideChannel, watchdog_s: float = 1.0,
                  clock=time.monotonic, start_watchdog: bool = True) -> None:
@@ -251,7 +270,7 @@ def open_mdd10a(args: argparse.Namespace) -> MDD10ADrive:
             opened.append(pwm)
             direction = DigitalOutputDevice(dir_pin, initial_value=False)
             opened.append(direction)
-            sides.append(SideChannel(pwm, direction, invert))
+            sides.append(SideChannel(pwm, direction, invert, args.min_duty / 100.0))
     except BaseException:
         for dev in reversed(opened):
             try:
@@ -263,5 +282,6 @@ def open_mdd10a(args: argparse.Namespace) -> MDD10ADrive:
         raise
     print(f"MDD10A drive on pwmchip{args.pwm_chip} at {args.pwm_hz:g} Hz: "
           f"left PWM GPIO{args.left_pwm} DIR GPIO{args.left_dir}, "
-          f"right PWM GPIO{args.right_pwm} DIR GPIO{args.right_dir}")
+          f"right PWM GPIO{args.right_pwm} DIR GPIO{args.right_dir}, "
+          f"min duty {args.min_duty:g}%")
     return MDD10ADrive(sides[0], sides[1], watchdog_s=args.watchdog_s)
