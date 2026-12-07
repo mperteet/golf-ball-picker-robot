@@ -2,8 +2,9 @@
 """Drive the robot to golf balls using the camera.
 
 Each frame: read the camera -> detect balls (either backend) -> ChaseController
-picks the nearest ball and decides wheel speeds -> the drive sends them to the
-two MDD10A boards on the Pi's GPIO (or just prints them with --dry-run). The robot searches, turns to face a ball, drives up to it and stops;
+picks the nearest ball and decides wheel speeds -> the drive sends them over USB
+to the ESP32 motor controller (or just prints them with --dry-run). The robot
+searches, turns to face a ball, drives up to it and stops;
 once the ball is removed it looks for the next one.
 
 Run from ball-detection-algo/ so relative paths (params.json, yolo11n.pt, the
