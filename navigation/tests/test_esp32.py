@@ -195,3 +195,37 @@ def test_gpio_drive_flags_are_gone():
     for argv in (["--left-pwm", "18"], ["--invert", "3"], ["--pwm-chip", "0"]):
         with pytest.raises(SystemExit):
             parse_drive_args(argv)
+
+
+class FakeSerial:
+    """Records DTR/RTS changes the way the ESP32-S3 sees them once the port is open."""
+
+    def __init__(self, **kw):
+        self.kw, self.port, self.is_open = kw, None, False
+        self._dtr = self._rts = True
+        self.states = []
+
+    def open(self):
+        self.is_open = True
+        self.states.append((self._dtr, self._rts))  # Linux raises both on open
+
+    def close(self):
+        self.is_open = False
+
+    def _set(self, name, value):
+        setattr(self, "_" + name, value)
+        if self.is_open:
+            self.states.append((self._dtr, self._rts))
+
+    dtr = property(lambda self: self._dtr, lambda self, v: self._set("dtr", v))
+    rts = property(lambda self: self._rts, lambda self, v: self._set("rts", v))
+
+
+def test_open_link_never_passes_through_the_reset_state():
+    from esp32 import open_link
+    link = open_link(FakeSerial, "/dev/ttyACM0")
+    assert link.port == "/dev/ttyACM0" and link.is_open
+    assert link.kw["exclusive"] and link.kw["write_timeout"] > 0
+    # RTS high with DTR low resets the ESP32-S3: (dtr, rts) == (False, True).
+    assert (False, True) not in link.states
+    assert link.states[-1] == (False, False)
