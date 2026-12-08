@@ -261,6 +261,29 @@ class ESP32Drive:
         self.close()
 
 
+def open_link(serial_cls, port: str):
+    """Open the ESP32's USB serial port without resetting the chip.
+
+    On this port DTR/RTS feed the ESP32-S3's reset logic, and RTS high with DTR
+    low resets it. Linux raises both on open, which is harmless. But pyserial
+    applies pre-set DTR/RTS values after open DTR first, so presetting both low
+    passes through RTS high + DTR low and reboots the chip on every open (seen as
+    `rst:0x15 (USB_UART_CHIP_RESET)`); while it boots nothing reads the port and
+    writes time out. So open with pyserial's defaults (both high, what Linux
+    already set), then drop RTS before DTR.
+    """
+    link = serial_cls(baudrate=115200, write_timeout=0.2, exclusive=True)
+    link.port = port
+    link.open()
+    try:
+        link.rts = False
+        link.dtr = False
+    except BaseException:
+        link.close()
+        raise
+    return link
+
+
 def open_esp32(args: argparse.Namespace) -> ESP32Drive:
     """Open the ESP32's USB serial port and build an ESP32Drive from drive.py's flags."""
     try:
@@ -273,12 +296,8 @@ def open_esp32(args: argparse.Namespace) -> ESP32Drive:
         ) from None
 
     port = args.port or find_esp32_port()
-    link = serial.Serial(baudrate=115200, write_timeout=0.2, exclusive=True)
-    link.port = port
-    # DTR/RTS drive the ESP32-S3's reset/boot logic on this port: keep them low.
-    link.dtr = link.rts = False
     try:
-        link.open()
+        link = open_link(serial.Serial, port)
     except serial.SerialException as exc:
         raise ESP32Error(f"can't open {port} ({exc}). Is a serial monitor or another "
                          "drive script using it, and is the user in the dialout group?") from None
