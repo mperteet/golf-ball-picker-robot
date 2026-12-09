@@ -33,6 +33,7 @@ The full concept, decision records (including why the Pi 5 was chosen over the E
 | Path | Contents |
 |---|---|
 | [`capstone_robot_system_plan.md`](capstone_robot_system_plan.md) | The system plan and the source of truth for design decisions |
+| [`PI_COMMANDS.md`](PI_COMMANDS.md) | Every command to run on the robot's Pi 5, from first setup to an autonomous run |
 | [`ball-detection-algo/`](ball-detection-algo/) | Golf-ball detection in Python + OpenCV, covered below |
 | [`rpi-vex-protocol/`](rpi-vex-protocol/) | Raspberry Pi to VEX V5 Brain motor control over USB serial |
 | [`navigation/`](navigation/) | Camera-guided driving: turns detections into tank-drive commands for the VEX prototype |
