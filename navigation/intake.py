@@ -20,9 +20,10 @@ sender thread is the heartbeat instead. Every `period_s` it re-sends the SPIN
 `watchdog_s`. close(), interpreter exit (atexit) and SIGTERM (via
 drive.exit_on_sigterm()) stop every Brain motor.
 
-Check the spin direction before running chase.py:
+The default is --intake-pct -60: reversed, which pulls balls in on this robot,
+at 60 % so it doesn't fling them. Check it before running chase.py:
 
-    python3 ../rpi-vex-protocol/pi/vex_motor.py spin 10 50 --seconds 2
+    python3 ../rpi-vex-protocol/pi/vex_motor.py spin 10 -60 --seconds 2
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ import time
 
 _VEX_PI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rpi-vex-protocol", "pi")
 ERROR_REPORT_S = 2.0  # print a failing link at most this often
+DEFAULT_INTAKE_PCT = -60.0  # negative = reversed: that's "in" on this robot
 
 
 def vex_port(text: str) -> int:
@@ -50,13 +52,13 @@ def vex_port(text: str) -> int:
 
 
 def intake_pct(text: str) -> float:
-    """argparse `type=`: intake speed, 1-100 % (use --invert-intake to reverse)."""
+    """argparse `type=`: signed intake speed, -100..100 %, nonzero; negative = reversed."""
     try:
         pct = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"expected a percent, got {text!r}") from None
-    if not 0 < pct <= 100:
-        raise argparse.ArgumentTypeError(f"--intake-pct must be >0 and <=100, got {pct:g}")
+    if pct == 0 or not -100 <= pct <= 100:
+        raise argparse.ArgumentTypeError(f"--intake-pct must be -100..100 and not 0, got {pct:g}")
     return pct
 
 
@@ -213,8 +215,9 @@ def add_intake_args(parser: argparse.ArgumentParser) -> None:
                        help="the Brain's USB user serial device (default: auto-detect)")
     group.add_argument("--intake-port", type=vex_port, default=10, metavar="N",
                        help="V5 smart port of the intake motor (default: 10)")
-    group.add_argument("--intake-pct", type=intake_pct, default=100.0, metavar="PCT",
-                       help="intake speed in %% of the motor's cartridge (default: 100)")
+    group.add_argument("--intake-pct", type=intake_pct, default=DEFAULT_INTAKE_PCT, metavar="PCT",
+                       help="intake speed in %% of the motor's cartridge, negative = reversed "
+                            f"(default: {DEFAULT_INTAKE_PCT:g}, which pulls balls in)")
     group.add_argument("--invert-intake", action="store_true",
                        help="spin the intake the other way")
 

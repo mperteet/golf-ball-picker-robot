@@ -142,15 +142,16 @@ def test_open_intake_picks_the_variant():
     assert isinstance(open_intake(parse("--no-intake")), NullIntake)
     assert isinstance(open_intake(parse("--dry-run")), DryRunIntake)
     args = parse()
-    assert (args.intake_port, args.intake_pct, args.invert_intake) == (10, 100.0, False)
+    assert (args.intake_port, args.intake_pct, args.invert_intake) == (10, -60.0, False)
 
 
 def test_flag_validation():
     assert vex_port("21") == 21
     assert intake_pct("50") == 50.0
+    assert intake_pct("-60") == -60.0
     for bad in ("0", "22", "x"):
         with pytest.raises(argparse.ArgumentTypeError):
             vex_port(bad)
-    for bad in ("0", "101", "-5", "x"):
+    for bad in ("0", "101", "-101", "x"):
         with pytest.raises(argparse.ArgumentTypeError):
             intake_pct(bad)

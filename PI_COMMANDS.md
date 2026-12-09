@@ -104,7 +104,7 @@ To find `--min-duty`, put the robot on the floor and step the speed up until it 
 
 ```bash
 .venv/bin/python ../rpi-vex-protocol/pi/vex_motor.py list                    # the Brain's serial ports
-.venv/bin/python ../rpi-vex-protocol/pi/vex_motor.py spin 10 50 --seconds 2  # must pull balls IN
+.venv/bin/python ../rpi-vex-protocol/pi/vex_motor.py spin 10 -60 --seconds 2 # must pull balls IN (chase.py default)
 .venv/bin/python ../rpi-vex-protocol/pi/vex_motor.py status 10               # installed should be True
 #   spins outward? add --invert-intake to chase.py
 ```
@@ -136,7 +136,7 @@ Common tuning flags (the full list is in `chase.py --help`):
 | `--min-duty` | 0 | the robot stalls at low speeds |
 | `--invert-left` / `--invert-right` | off | a side drives backwards |
 | `--invert-intake` | off | the intake spins outward |
-| `--intake-pct` | 100 | intake speed |
+| `--intake-pct` | -60 | intake speed; negative = reversed, the "in" direction |
 | `--arrive-frac` | 0.90 | where a ball sits in the frame when it's at the robot's front |
 | `--collect-pct` / `--collect-s` | 15 / 1.5 | the robot rolls over balls without picking them up: push harder or longer |
 | `--intake-hold-s` | 1.5 | the intake stops before the ball reaches the hopper |

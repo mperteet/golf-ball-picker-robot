@@ -42,7 +42,7 @@ The intake motor plugs into **port 10** of the VEX V5 Brain. The Brain runs [`..
 | Flag | Default | Meaning |
 |---|---|---|
 | `--intake-port N` | 10 | V5 smart port of the intake motor |
-| `--intake-pct PCT` | 100 | intake speed, in % of the motor cartridge's max |
+| `--intake-pct PCT` | -60 | intake speed, in % of the motor cartridge's max. Negative = reversed, which is "in" on this robot |
 | `--invert-intake` | off | spin the other way |
 | `--vex-port DEV` | auto | the Brain's USB user serial device |
 | `--no-intake` | off | run without the Brain (no intake) |
@@ -50,7 +50,7 @@ The intake motor plugs into **port 10** of the VEX V5 Brain. The Brain runs [`..
 Check the direction before running `chase.py`. The intake must pull balls in:
 
 ```bash
-python3 ../rpi-vex-protocol/pi/vex_motor.py spin 10 50 --seconds 2
+python3 ../rpi-vex-protocol/pi/vex_motor.py spin 10 -60 --seconds 2
 ```
 
 `brain/main.py` sets every motor to the green 18:1 cartridge (`GEARING`). With a blue or red cartridge in the intake, change `GEARING`, or `--intake-pct` won't mean what it says.
