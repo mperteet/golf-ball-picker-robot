@@ -112,15 +112,16 @@ robot's real height once that is fixed.
 9. **Unload / Stack:** Collected balls are transferred to the base station and organized by the golf-ball stacker.
 10. **Repeat:** Robot resumes charging/idle operation until the next scheduled collection cycle.
 
-**Prototype status (scan → navigate):** the loop runs on a hybrid prototype (4-motor tank
-drive, no intake). The four drive motors are on two Cytron MDD10A dual-channel drivers, one
+**Prototype status (scan → navigate → collect):** the loop runs on a hybrid prototype (4-motor
+tank drive plus an intake). The four drive motors are on two Cytron MDD10A dual-channel drivers, one
 per side with both channels tied together, driven by an ESP32-S3 running the esp32-pwm firmware
 (git.sparksoftdesign.com/brent/esp32-pwm). The Pi 5 sends it framed motor commands over USB
 serial at 10 Hz, and the firmware stops the motors after 1 s without one. A VEX V5 Brain,
-also driven from the Pi over USB serial, still runs the remaining motors. It
+also driven from the Pi over USB serial, runs the intake motor (port 10). The loop
 uses reactive visual servoing: aim at the ball lowest in the camera frame (closest, for a
-fixed, downward-tilted camera), turn to face it, then drive at it and stop at the bottom of
-the frame. There is no map or localization yet, so return-to-base is not covered. See
+fixed, downward-tilted camera), turn to face it, then drive at it with the intake running,
+and once it reaches the bottom of the frame, push straight ahead briefly so the intake
+collects it. There is no map or localization yet, so return-to-base is not covered. See
 `navigation/`.
 
 ## 7. Preliminary Hardware Bill of Materials

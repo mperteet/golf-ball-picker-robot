@@ -65,6 +65,7 @@ def find_user_port():
 
 class VexBrain:
     def __init__(self, port=None, timeout=0.5, heartbeat_s=0.2):
+        """heartbeat_s: PING period of the keep-alive thread; None/0 = no thread."""
         self.port = port or find_user_port()
         self._ser = serial.Serial(self.port, 115200, timeout=timeout)
         self._lock = threading.Lock()
@@ -73,8 +74,12 @@ class VexBrain:
         self._ser.reset_input_buffer()
         self.ping()
         # Brain stops all motors if it hears nothing for 500 ms; keep it fed.
-        self._hb = threading.Thread(target=self._heartbeat, args=(heartbeat_s,), daemon=True)
-        self._hb.start()
+        # heartbeat_s=None leaves that to the caller, whose own commands then
+        # double as the heartbeat: a hung caller lets the Brain's watchdog fire.
+        self._hb = None
+        if heartbeat_s:
+            self._hb = threading.Thread(target=self._heartbeat, args=(heartbeat_s,), daemon=True)
+            self._hb.start()
 
     # --- transport ---------------------------------------------------------
     def command(self, line):

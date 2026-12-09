@@ -2,10 +2,11 @@
 """Drive the robot to golf balls using the camera.
 
 Each frame: read the camera -> detect balls (either backend) -> ChaseController
-picks the nearest ball and decides wheel speeds -> the drive sends them over USB
-to the ESP32 motor controller (or just prints them with --dry-run). The robot
-searches, turns to face a ball, drives up to it and stops;
-once the ball is removed it looks for the next one.
+picks the nearest ball and decides wheel speeds and whether the intake runs ->
+the drive sends the speeds over USB to the ESP32 motor controller, and the
+intake (VEX motor, port 10) gets turned on/off through the VEX Brain (both just
+print with --dry-run). The robot searches, turns to face a ball, drives at it
+with the intake running, pushes onto it to collect it, then looks for the next.
 
 Run from ball-detection-algo/ so relative paths (params.json, yolo11n.pt, the
 Hailo model dir) resolve exactly as they do for run_webcam.py:
@@ -15,6 +16,7 @@ Hailo model dir) resolve exactly as they do for run_webcam.py:
     python ../navigation/chase.py --camera csi --params params.json    # robot, classical
     python ../navigation/chase.py --camera csi --backend yolo --model yolo11n_hailo_model --no-display
     python ../navigation/chase.py --camera csi --max-pct 20 --min-duty 15 --invert-right
+    python ../navigation/chase.py --camera csi --params params.json --no-intake  # no VEX Brain
 
 Every ChaseConfig field is a flag (--kp-turn, --arrive-frac, ...); see --help.
 Press 'q' in the window, Ctrl-C or `kill` to stop. Motors stop on any exit.
@@ -39,6 +41,7 @@ from camera import add_camera_args, open_camera  # noqa: E402
 from controller import ChaseConfig, ChaseController, DriveCommand  # noqa: E402
 from detector import draw_detections  # noqa: E402
 from drive import add_drive_args, exit_on_sigterm, open_drive  # noqa: E402
+from intake import add_intake_args, open_intake  # noqa: E402
 
 
 def add_config_args(parser: argparse.ArgumentParser) -> None:
@@ -66,7 +69,8 @@ def draw_overlay(frame, detections, cmd: DriveCommand, cfg: ChaseConfig):
         t = cmd.target
         cv2.rectangle(out, (t.x, t.y), (t.x + t.w, t.y + t.h), (0, 255, 255), 3)
         cv2.line(out, (w // 2, h), t.center, (0, 255, 255), 2)
-    cv2.putText(out, f"{cmd.state.value}  L={cmd.left_pct:+.0f}%  R={cmd.right_pct:+.0f}%",
+    cv2.putText(out, f"{cmd.state.value}  L={cmd.left_pct:+.0f}%  R={cmd.right_pct:+.0f}%"
+                     + ("  INTAKE" if cmd.intake else ""),
                 (10, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2, cv2.LINE_AA)
     return out
 
@@ -80,6 +84,7 @@ def main() -> None:
                         help="stop the motors if one camera+detect cycle takes longer "
                              "than this; the frame is too old to steer by (default: 0.5)")
     add_drive_args(parser)
+    add_intake_args(parser)
     add_detector_args(parser)
     add_config_args(parser)
     args = parser.parse_args()
@@ -94,18 +99,20 @@ def main() -> None:
     last_state = None
     fps_t0, frames = time.monotonic(), 0
     try:
-        with open_drive(args) as drive:
+        with open_drive(args) as drive, open_intake(args) as intake:
             while True:
                 t0 = time.monotonic()
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     drive.stop()
+                    intake.stop()
                     print("Dropped frame; motors stopped, retrying...")
                     continue
                 detections = detect(frame)
                 now = time.monotonic()
                 if now - t0 > args.stale_s:
                     drive.stop()
+                    intake.stop()
                     print(f"Slow cycle ({now - t0:.2f} s > --stale-s {args.stale_s}); motors stopped")
                     continue
 
@@ -115,10 +122,12 @@ def main() -> None:
                     print(f"-> {cmd.state.value}")
                     last_state = cmd.state
                 drive.set(cmd.left_pct, cmd.right_pct)
+                intake.set(cmd.intake)
                 frames += 1
                 if frames % 30 == 0:
                     print(f"{frames / (now - fps_t0):.1f} FPS, {len(detections)} ball(s), "
-                          f"{cmd.state.value} L={cmd.left_pct:+.0f}% R={cmd.right_pct:+.0f}%")
+                          f"{cmd.state.value} L={cmd.left_pct:+.0f}% R={cmd.right_pct:+.0f}%"
+                          + (" INTAKE" if cmd.intake else ""))
                     fps_t0, frames = now, 0
 
                 if args.display:
