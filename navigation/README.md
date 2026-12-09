@@ -1,15 +1,16 @@
 # navigation — drive the robot to golf balls
 
-Closes the loop between the ball detector ([`../ball-detection-algo/`](../ball-detection-algo/)) and the drive motors. It finds a ball, turns to face it, drives up to it and stops. Once the ball is picked up, it looks for the next one. This is the scan → navigate step of the operating cycle, built for the prototype: a 4-motor tank drive with no intake and a forward-facing, down-tilted Pi Camera Module 3 Wide.
+Closes the loop between the ball detector ([`../ball-detection-algo/`](../ball-detection-algo/)) and the drive motors. It finds a ball, turns to face it, drives at it with the intake running, and pushes onto it so the intake collects it. Then it looks for the next one. This is the scan → navigate → collect part of the operating cycle, built for the prototype: a 4-motor tank drive, a VEX intake motor, and a forward-facing, down-tilted Pi Camera Module 3 Wide.
 
-The prototype is a hybrid. The four drive motors run on **two Cytron MDD10A boards driven by an ESP32-S3**, which takes motor commands from the Pi over USB serial. That is the only drive this loop supports. The VEX V5 Brain ([`../rpi-vex-protocol/`](../rpi-vex-protocol/)) still runs the other motors, but not the drive.
+The prototype is a hybrid. The four drive motors run on **two Cytron MDD10A boards driven by an ESP32-S3**, which takes motor commands from the Pi over USB serial. That is the only drive this loop supports. The **intake is a VEX V5 motor on port 10**, run by the VEX V5 Brain ([`../rpi-vex-protocol/`](../rpi-vex-protocol/)), which the Pi also commands over USB serial.
 
 | File | Role |
 |---|---|
-| `controller.py` | **Pure logic.** `ChaseController.update(detections, w, h, now)` returns left/right wheel %. It does no I/O and takes the time as an argument, so it is fully unit-tested. Every knob is in `ChaseConfig`. |
+| `controller.py` | **Pure logic.** `ChaseController.update(detections, w, h, now)` returns left/right wheel % and whether the intake should run. It does no I/O and takes the time as an argument, so it is fully unit-tested. Every knob is in `ChaseConfig`. |
 | `esp32.py` | `ESP32Drive` turns (left %, right %) into the ESP32 firmware's 4-motor serial frames, streams them at 10 Hz, and has its own watchdog. |
 | `drive.py` | The shared drive flags and `open_drive()`, which returns `ESP32Drive`, or `DryRunDrive` (prints instead) with `--dry-run`. Also a CLI for checking motor directions. |
-| `chase.py` | The runnable loop: camera → detector (either backend) → controller → drive. |
+| `intake.py` | `VexIntake` turns the intake on/off through the VEX Brain (`SPIN`/`STOP` on port 10). It has its own sender thread and watchdog. `DryRunIntake` prints instead, and `NullIntake` (`--no-intake`) does nothing. |
+| `chase.py` | The runnable loop: camera → detector (either backend) → controller → drive + intake. |
 
 ## Drive hardware (ESP32-S3 + MDD10A)
 
@@ -34,6 +35,28 @@ The firmware runs 20 kHz sign-magnitude PWM at 7-bit resolution (127 steps). Whe
 2. The user needs to be in the `dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
 3. Plug the ESP32 in by its **USB/OTG** connector. The driver auto-detects it by USB ID, so the VEX Brain's `/dev/ttyACM*` ports don't get in the way. If there's more than one ESP32, pick one with `--port`. Close any serial monitor on the port first: the driver opens it exclusively.
 
+## Intake (VEX V5 Brain, port 10)
+
+The intake motor plugs into **port 10** of the VEX V5 Brain. The Brain runs [`../rpi-vex-protocol/brain/main.py`](../rpi-vex-protocol/brain/main.py), and the Pi talks to it over the Brain's micro-USB port with [`vex_motor.py`](../rpi-vex-protocol/pi/vex_motor.py). The Brain is auto-detected by its USB vendor ID, so it never clashes with the ESP32. If you need to pick it, use `--vex-port`. The ESP32's flag is `--port`.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--intake-port N` | 10 | V5 smart port of the intake motor |
+| `--intake-pct PCT` | 100 | intake speed, in % of the motor cartridge's max |
+| `--invert-intake` | off | spin the other way |
+| `--vex-port DEV` | auto | the Brain's USB user serial device |
+| `--no-intake` | off | run without the Brain (no intake) |
+
+Check the direction before running `chase.py`. The intake must pull balls in:
+
+```bash
+python3 ../rpi-vex-protocol/pi/vex_motor.py spin 10 50 --seconds 2
+```
+
+`brain/main.py` sets every motor to the green 18:1 cartridge (`GEARING`). With a blue or red cartridge in the intake, change `GEARING`, or `--intake-pct` won't mean what it says.
+
+**Safety:** the Brain stops every motor after 500 ms without a command. `VexBrain`'s own heartbeat is off here. `VexIntake`'s sender thread re-sends the `SPIN` (or a `PING` while off) every 0.2 s, and it turns the intake off if `chase.py` stops calling it for `--watchdog-s`. So a hung loop can't leave the intake running. Exiting stops every Brain motor.
+
 ## Behaviour
 
 The camera is fixed and tilted at the ground, so **the lower a ball's bottom edge sits in the frame, the closer it is**. The controller always chases the ball lowest in the frame, and it keeps chasing that ball while it stays in view.
@@ -43,7 +66,9 @@ The camera is fixed and tilted at the ground, so **the lower a ball's bottom edg
 | `SEARCH` | no ball in view for `lost_timeout_s` | turns in place toward where a ball was last seen, in pulses (`search_turn_s` on, `search_pause_s` still) so the detector gets sharp frames |
 | `ALIGN` | ball off-center by more than `align_tol` | turns in place (`kp_turn` × error, at least `min_turn_pct`) until within `approach_tol` |
 | `APPROACH` | ball roughly ahead | drives forward with steering, and slows from `approach_pct` to `min_approach_pct` once the ball passes `slow_frac` |
-| `ARRIVED` | ball bottom ≥ `arrive_frac`, or lost while ≥ `blind_frac` (it slid under the camera) | stops and holds until no close ball has been seen for `cooldown_s`, then goes back to `SEARCH` |
+| `COLLECT` | ball bottom ≥ `arrive_frac`, or lost while ≥ `blind_frac` (it slid under the camera) | drives straight ahead at `collect_pct` for `collect_s` so the intake swallows it, then goes back to `SEARCH`. A missed ball is still in view, so it gets chased and collected again. |
+
+The **intake runs only near a ball**: in `APPROACH` and `COLLECT`, and for `intake_hold_s` after leaving them. So a brief `ALIGN` correction mid-approach doesn't stop it, and a ball still rolling in gets pulled all the way into the hopper. It's off while searching and while aligning to a newly spotted ball.
 
 `max_pct` (default 30) caps every wheel command. Both wheels scale together, so the cap never changes the turn rate.
 
@@ -70,13 +95,13 @@ cd ball-detection-algo
 .venv/bin/python ../navigation/chase.py --camera csi --backend yolo --model yolo11n_hailo_model --no-display
 ```
 
-Every `ChaseConfig` field is a flag (`--kp-turn`, `--arrive-frac`, ...; see `--help`). The overlay draws the `blind_frac` line in orange and the `arrive_frac` line in red. Tune those two lines to the real camera tilt: `arrive_frac` should be where a ball sits when it is right at the robot's front.
+Every `ChaseConfig` field is a flag (`--kp-turn`, `--arrive-frac`, ...; see `--help`). The overlay draws the `blind_frac` line in orange and the `arrive_frac` line in red, and shows `INTAKE` while the intake runs. Tune those two lines to the real camera tilt: `arrive_frac` should be where a ball sits when it is right at the robot's front. Then tune `collect_pct` and `collect_s` so the push carries the ball fully into the intake. If the robot passes over balls without picking them up, push longer.
 
 **Tune the speeds for the MDD10A.** A VEX `spin(pct)` was closed-loop velocity. An MDD10A duty is open-loop voltage, so the same percent gives a different speed, and low values may not overcome friction. `--min-duty PCT` sets the duty for the smallest nonzero command: commands from 1 to 100% map onto `PCT`..100% duty, and 0 still brakes. To find it, put the robot on the floor and step `drive.py forward N` and `drive.py turn N` up from low values until the robot just moves. Turning in place usually needs more. Set `--min-duty` a little below the lower of the two values, then retune `min_turn_pct`, `min_approach_pct`, `search_pct` and `kp_turn`. Pass the same `--min-duty`, invert and side flags to `chase.py`.
 
-The ESP32 drive needs pyserial (see setup above). `--dry-run` needs nothing beyond the detector's requirements.
+The ESP32 drive and the VEX intake need pyserial (see setup above). `--dry-run` needs nothing beyond the detector's requirements.
 
-**Safety:** the motors stop on any normal exit (`q`, Ctrl-C, `kill`/SIGTERM, or a Python exception), on a dropped frame, and whenever one camera + detect cycle takes longer than `--stale-s` (0.5 s), because a frame that old is too stale to steer by.
+**Safety:** the drive motors and the intake stop on any normal exit (`q`, Ctrl-C, `kill`/SIGTERM, or a Python exception), on a dropped frame, and whenever one camera + detect cycle takes longer than `--stale-s` (0.5 s), because a frame that old is too stale to steer by.
 
 The ESP32 firmware zeroes every motor if it gets no valid frame for **1 s**, so a `kill -9`, a crash of Python itself or a pulled USB cable stops the robot within a second. That means the firmware has to be fed: the driver's sender thread repeats the current command at 10 Hz. On its own that would keep a hung control loop's last command alive, so the driver also:
 - sends a stop frame as soon as it opens, and again on close;

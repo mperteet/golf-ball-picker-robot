@@ -87,15 +87,16 @@ def test_never_exceeds_max_pct_and_keeps_turn_ratio():
     assert cmd.left_pct > cmd.right_pct
 
 
-def test_arrives_when_ball_reaches_bottom(cfg):
+def test_collects_when_ball_reaches_bottom(cfg):
     c = ChaseController(cfg)
     c.update([ball(500, 300)], W, H, now=0.0)
     cmd = c.update([ball(500, 950)], W, H, now=0.1)
-    assert cmd.state == State.ARRIVED
-    assert (cmd.left_pct, cmd.right_pct) == (0.0, 0.0)
+    assert cmd.state == State.COLLECT
+    assert cmd.left_pct == cmd.right_pct == cfg.collect_pct
+    assert cmd.intake
 
 
-def test_close_ball_lost_under_camera_counts_as_arrived(cfg):
+def test_close_ball_lost_under_camera_is_collected(cfg):
     c = ChaseController(cfg)
     c.update([ball(500, 300)], W, H, now=0.0)
     last = c.update([ball(500, 800)], W, H, now=0.1)  # near=0.8 >= blind_frac
@@ -103,8 +104,10 @@ def test_close_ball_lost_under_camera_counts_as_arrived(cfg):
     blind = c.update([], W, H, now=0.2)
     assert blind.state == State.APPROACH
     assert (blind.left_pct, blind.right_pct) == (last.left_pct, last.right_pct)
-    # Gone longer than lost_timeout: it's under the robot.
-    assert c.update([], W, H, now=0.1 + cfg.lost_timeout_s + 0.01).state == State.ARRIVED
+    # Gone longer than lost_timeout: it's under the robot, so push onto it.
+    cmd = c.update([], W, H, now=0.1 + cfg.lost_timeout_s + 0.01)
+    assert cmd.state == State.COLLECT
+    assert cmd.left_pct == cmd.right_pct == cfg.collect_pct
 
 
 def test_far_ball_lost_goes_back_to_search_toward_last_side(cfg):
@@ -115,16 +118,40 @@ def test_far_ball_lost_goes_back_to_search_toward_last_side(cfg):
     assert cmd.left_pct < 0 < cmd.right_pct
 
 
-def test_arrived_holds_until_ball_removed_then_searches(cfg):
+def test_collect_pushes_straight_for_collect_s_then_searches(cfg):
     c = ChaseController(cfg)
     c.update([ball(500, 950)], W, H, now=0.0)
-    assert c.state == State.ARRIVED
-    # Ball still sitting there: keep holding, even well past the cooldown.
-    assert c.update([ball(500, 950)], W, H, now=5.0).state == State.ARRIVED
-    # A far ball appearing doesn't pull us away early.
-    assert c.update([ball(500, 200)], W, H, now=5.5).state == State.ARRIVED
-    # Close ball gone for cooldown_s: search again.
-    assert c.update([], W, H, now=5.0 + cfg.cooldown_s + 0.01).state == State.SEARCH
+    assert c.state == State.COLLECT
+    # Whatever is in view -- an off-center ball, a far ball, nothing -- keep
+    # pushing straight until collect_s is up.
+    for t, dets in ((0.3, [ball(800, 950)]), (0.6, [ball(500, 200)]), (1.0, [])):
+        cmd = c.update(dets, W, H, now=t)
+        assert cmd.state == State.COLLECT
+        assert cmd.left_pct == cmd.right_pct == cfg.collect_pct
+    assert c.update([], W, H, now=cfg.collect_s + 0.01).state == State.SEARCH
+
+
+def test_missed_ball_is_chased_again_after_collect(cfg):
+    c = ChaseController(cfg)
+    c.update([ball(500, 950)], W, H, now=0.0)
+    cmd = c.update([ball(500, 700)], W, H, now=cfg.collect_s + 0.01)
+    assert cmd.state == State.APPROACH
+
+
+def test_intake_runs_only_near_a_ball(cfg):
+    c = ChaseController(cfg)
+    assert not c.update([], W, H, now=0.0).intake                 # SEARCH
+    assert not c.update([ball(900, 400)], W, H, now=0.1).intake   # ALIGN from search
+    assert c.update([ball(500, 400)], W, H, now=0.2).intake       # APPROACH
+    # A brief ALIGN correction mid-approach keeps it running.
+    assert c.update([ball(900, 400)], W, H, now=0.3).intake
+    assert c.update([ball(500, 950)], W, H, now=0.4).intake       # COLLECT
+    end = 0.4 + cfg.collect_s
+    assert c.update([], W, H, now=end - 0.01).intake              # last frame of the push
+    # Held for intake_hold_s after the push, then off.
+    assert c.update([], W, H, now=end + 0.01).intake
+    off = c.update([], W, H, now=end + 0.02 + cfg.intake_hold_s)
+    assert off.state == State.SEARCH and not off.intake
 
 
 def test_picks_closest_ball_then_sticks_with_it(cfg):

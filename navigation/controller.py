@@ -16,10 +16,15 @@ States:
   ALIGN     ball well off-center: turn in place to face it.
   APPROACH  ball roughly ahead: drive at it, steering to keep it centered and
             slowing as it gets close.
-  ARRIVED   ball reached the bottom of the frame (or slid out of view under the
-            camera while close). Stop. The prototype has no intake, so we hold
-            until the ball has been out of view for `cooldown_s` (i.e. someone
-            picked it up), then search for the next one.
+  COLLECT   ball reached the bottom of the frame (or slid out of view under the
+            camera while close). Drive straight ahead at `collect_pct` for
+            `collect_s` so the intake swallows it, then search for the next one.
+            A ball the intake missed is still in view, so it simply gets chased
+            and collected again.
+
+The intake (DriveCommand.intake) runs only near a ball: in APPROACH and COLLECT,
+and for `intake_hold_s` after leaving them, so a brief ALIGN correction doesn't
+stop it and a ball still rolling into the hopper gets pulled all the way in.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ class State(str, Enum):
     SEARCH = "SEARCH"
     ALIGN = "ALIGN"
     APPROACH = "APPROACH"
-    ARRIVED = "ARRIVED"
+    COLLECT = "COLLECT"
 
 
 @dataclass
@@ -63,7 +68,7 @@ class ChaseConfig:
     approach_pct: float = 30.0     # forward speed while the ball is far
     min_approach_pct: float = 12.0 # forward speed just before arriving
     slow_frac: float = 0.60        # start slowing once the ball's bottom passes this
-    arrive_frac: float = 0.90      # ball bottom at/below this -> ARRIVED
+    arrive_frac: float = 0.90      # ball bottom at/below this -> COLLECT
     blind_frac: float = 0.75       # ball lost while at/below this -> it went under the camera
 
     # --- Losing and finding balls
@@ -73,7 +78,11 @@ class ChaseConfig:
     search_pct: float = 20.0       # in-place turn speed while searching
     search_turn_s: float = 0.3     # search pulse: turn this long...
     search_pause_s: float = 0.5    # ...then hold still this long
-    cooldown_s: float = 2.0        # ARRIVED: ball must be out of view this long
+
+    # --- Collecting (COLLECT) and the intake
+    collect_pct: float = 15.0      # straight-ahead speed while pushing onto the ball
+    collect_s: float = 1.5         # push this long, then search again
+    intake_hold_s: float = 1.5     # keep the intake on this long after APPROACH/COLLECT
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -94,6 +103,7 @@ class DriveCommand:
     target: Detection | None = None
     error: float | None = None     # target's horizontal offset, -1..1
     near: float | None = None      # target's bottom edge, 0..1 of frame height
+    intake: bool = False           # run the intake this frame
 
 
 def _clamp(v: float, limit: float) -> float:
@@ -122,6 +132,8 @@ class ChaseController:
         self._last_error = 0.0
         self._last_near = 0.0
         self._last_cmd = (0.0, 0.0)
+        self._now = 0.0
+        self._intake_until: float | None = None
 
     # --- helpers -------------------------------------------------------------
     def _enter(self, state: State, now: float) -> None:
@@ -147,7 +159,10 @@ class ChaseController:
     def _cmd(self, left: float, right: float, **ctx) -> DriveCommand:
         left, right = _limit_pair(left, right, self.cfg.max_pct)
         self._last_cmd = (left, right)
-        return DriveCommand(left, right, self.state, **ctx)
+        if self.state in (State.APPROACH, State.COLLECT):
+            self._intake_until = self._now + self.cfg.intake_hold_s
+        intake = self._intake_until is not None and self._now < self._intake_until
+        return DriveCommand(left, right, self.state, intake=intake, **ctx)
 
     def _turn_in_place(self, error: float) -> tuple[float, float]:
         turn = self.cfg.kp_turn * error
@@ -170,6 +185,7 @@ class ChaseController:
     def update(self, detections: list[Detection], frame_w: int, frame_h: int,
                now: float) -> DriveCommand:
         c = self.cfg
+        self._now = now
         if self._state_since is None:
             self._state_since = now
 
@@ -185,16 +201,12 @@ class ChaseController:
             self._last_near = near
         ctx = {"target": target, "error": error, "near": near}
 
-        # ARRIVED: hold still until no *close* ball has been seen for cooldown_s.
-        # Far balls are ignored here -- we wait for this one to be removed first.
-        if self.state == State.ARRIVED:
-            if target is not None and near >= c.blind_frac:
-                self._state_since = now  # still there; restart the cooldown
-            elif now - self._state_since >= c.cooldown_s:
-                self._enter(State.SEARCH, now)
-                self._last_center = None  # don't re-lock onto the old position
-            if self.state == State.ARRIVED:
-                return self._cmd(0.0, 0.0, **ctx)
+        # COLLECT: a timed, straight push onto the ball, whatever is in view.
+        if self.state == State.COLLECT:
+            if now - self._state_since < c.collect_s:
+                return self._cmd(c.collect_pct, c.collect_pct, **ctx)
+            self._enter(State.SEARCH, now)
+            self._last_center = None  # don't re-lock onto the old position
 
         if target is None:
             lost_for = None if self._last_seen is None else now - self._last_seen
@@ -205,8 +217,8 @@ class ChaseController:
                     # a ball that has slid under the camera.
                     return self._cmd(*self._last_cmd, **ctx)
                 if self._last_near >= c.blind_frac:
-                    self._enter(State.ARRIVED, now)
-                    return self._cmd(0.0, 0.0, **ctx)
+                    self._enter(State.COLLECT, now)
+                    return self._cmd(c.collect_pct, c.collect_pct, **ctx)
             self._enter(State.SEARCH, now)
             phase = (now - self._state_since) % (c.search_turn_s + c.search_pause_s)
             if phase >= c.search_turn_s:
@@ -215,8 +227,8 @@ class ChaseController:
             return self._cmd(direction * c.search_pct, -direction * c.search_pct, **ctx)
 
         if near >= c.arrive_frac:
-            self._enter(State.ARRIVED, now)
-            return self._cmd(0.0, 0.0, **ctx)
+            self._enter(State.COLLECT, now)
+            return self._cmd(c.collect_pct, c.collect_pct, **ctx)
 
         if self.state == State.APPROACH:
             if abs(error) > c.align_tol:
